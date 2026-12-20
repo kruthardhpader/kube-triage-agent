@@ -1,0 +1,28 @@
+{
+  "pod_name": "oom-pod",
+  "namespace": "triage-lab",
+  "phase": "Running",
+  "node_name": "local-control-plane",
+  "containers": [
+    {
+      "name": "worker",
+      "image": "busybox:1.36",
+      "ready": false,
+      "restart_count": 3,
+      "state": "waiting",
+      "reason": "CrashLoopBackOff",
+      "last_termination_reason": "OOMKilled",
+      "last_termination_exit_code": 137,
+      "memory_limit": "16Mi"
+    }
+  ],
+  "events": [
+    {
+      "reason": "BackOff",
+      "message": "Back-off restarting failed container worker in pod oom-pod_triage-lab",
+      "event_type": "Warning",
+      "count": 3
+    }
+  ],
+  "logs": []
+}
