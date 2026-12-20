@@ -46,8 +46,7 @@ def _check_oom(
     limit = container.memory_limit or "unspecified"
     exit_code = container.last_termination_exit_code or container.exit_code or 137
     evidence = (
-        f"container={container.name} reason=OOMKilled "
-        f"exit_code={exit_code} memory_limit={limit}"
+        f"container={container.name} reason=OOMKilled exit_code={exit_code} memory_limit={limit}"
     )
     signal = DiagnosticSignal(
         code="OOM_KILLED",
