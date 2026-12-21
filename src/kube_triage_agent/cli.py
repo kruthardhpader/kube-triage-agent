@@ -9,13 +9,13 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from kube_triage_agent.analyzer import analyze_bundle
 from kube_triage_agent.collector import (
     collect_pod_bundle,
     list_failing_pods,
     load_bundle_from_file,
 )
-from kube_triage_agent.models import TriageReport
+from kube_triage_agent.llm import triage_bundle
+from kube_triage_agent.models import IncidentBundle, TriageReport
 
 # no_args_is_help=True prints usage instructions automatically when run with no subcommand.
 app = typer.Typer(
@@ -32,13 +32,25 @@ def _confidence_style(confidence: str) -> str:
     return {"high": "bold red", "medium": "bold yellow", "low": "dim"}.get(confidence, "white")
 
 
+def _run_triage(incident: IncidentBundle, *, use_llm: bool) -> TriageReport:
+    """Execute triage and notify stderr if --llm was requested but fell back to rules."""
+    report = triage_bundle(incident, use_llm=use_llm)
+    if use_llm and not report.llm_used:
+        # Write warnings to stderr so --json stdout remains valid for pipes like jq.
+        err_console.print(
+            f"[yellow]Warning:[/yellow] LLM enrichment unavailable for "
+            f"{incident.namespace}/{incident.pod_name}; showing deterministic analysis."
+        )
+    return report
+
+
 def _render_report(report: TriageReport) -> None:
     """Render a single TriageReport cleanly with Rich panels and tables."""
     primary = report.primary_hypothesis
     conf_style = _confidence_style(primary.confidence)
+    conf_badge = f"[{conf_style}]{primary.confidence.upper()}[/{conf_style}]"
     mode = "LLM + Heuristics" if report.llm_used else "Deterministic (offline rules)"
 
-    conf_badge = f"[{conf_style}]{primary.confidence.upper()}[/{conf_style}]"
     header = (
         f"[bold]Primary Hypothesis[/bold] ({conf_badge} confidence)\n"
         f"{primary.cause}\n\n"
@@ -93,6 +105,10 @@ def pod(
         str | None,
         typer.Option("--context", help="Optional kubeconfig context name."),
     ] = None,
+    use_llm: Annotated[
+        bool,
+        typer.Option("--llm/--no-llm", help="Enable optional LLM enrichment via env config."),
+    ] = False,
     as_json: Annotated[
         bool,
         typer.Option("--json", help="Print raw JSON output (safe to pipe into jq)."),
@@ -105,7 +121,7 @@ def pod(
         err_console.print(f"[bold red]Kubernetes API error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
 
-    report = analyze_bundle(incident)
+    report = _run_triage(incident, use_llm=use_llm)
     if as_json:
         # Use typer.echo instead of rich.Console so stdout stays pure, unwrapped JSON.
         typer.echo(report.model_dump_json(indent=2))
@@ -123,6 +139,10 @@ def scan(
         str | None,
         typer.Option("--context", help="Optional kubeconfig context name."),
     ] = None,
+    use_llm: Annotated[
+        bool,
+        typer.Option("--llm/--no-llm", help="Enable optional LLM enrichment via env config."),
+    ] = False,
     as_json: Annotated[
         bool,
         typer.Option("--json", help="Print raw JSON array output."),
@@ -132,7 +152,7 @@ def scan(
     try:
         failing_pods = list_failing_pods(namespace, context=context)
         reports = [
-            analyze_bundle(collect_pod_bundle(name, namespace, context=context))
+            _run_triage(collect_pod_bundle(name, namespace, context=context), use_llm=use_llm)
             for name in failing_pods
         ]
     except (ConfigException, ApiException) as exc:
@@ -169,6 +189,10 @@ def bundle(
             help="Path to an offline IncidentBundle JSON file.",
         ),
     ],
+    use_llm: Annotated[
+        bool,
+        typer.Option("--llm/--no-llm", help="Enable optional LLM enrichment via env config."),
+    ] = False,
     as_json: Annotated[
         bool,
         typer.Option("--json", help="Print raw JSON output."),
@@ -176,7 +200,7 @@ def bundle(
 ) -> None:
     """Diagnose an offline IncidentBundle JSON file without touching a cluster."""
     incident = load_bundle_from_file(bundle_file)
-    report = analyze_bundle(incident)
+    report = _run_triage(incident, use_llm=use_llm)
     if as_json:
         typer.echo(report.model_dump_json(indent=2))
         return
